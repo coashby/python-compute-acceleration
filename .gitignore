@@ -1,0 +1,11 @@
+# Workspaces
+**/.vscode/
+**/.DS_Store/
+**/.ruff_cache/
+**/.venv/
+**/venv/
+**/tmp/
+**/.*
+
+# Build folders
+**/__pycache__/
