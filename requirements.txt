@@ -1,2 +1,6 @@
 pre-commit
+numpy
+pyobjc
+pytest
+pytest-datadir
 ruff

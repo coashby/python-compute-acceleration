@@ -1,0 +1,96 @@
+import logging
+import pathlib
+import pytest
+
+from pyca.lib.metal_compute_accelerator import MetalComputeAccelerator
+
+_logger = logging.getLogger(__name__)
+
+
+@pytest.fixture
+def default_metal_compute_accelerator():
+    return MetalComputeAccelerator()
+
+
+@pytest.fixture
+def scalar_multiply_kernel(shared_datadir):
+    return shared_datadir / 'scalar-multiply.metal'
+
+
+@pytest.fixture
+def scalar_multiply_kernel_str(shared_datadir):
+    kernel_str = None
+    kernel_file_path = shared_datadir / 'scalar-multiply.metal'
+    with open(kernel_file_path, 'r', encoding='utf-8') as o_file:
+        kernel_str = o_file.read()
+
+    return kernel_str
+
+
+class TestMetalComputeAccelerator:
+    """TestMetalComputeAccelerator"""
+
+    @staticmethod
+    def test_available_devices():
+        available_devices = MetalComputeAccelerator.available_devices()
+        number_available_devices = len(available_devices)
+        if not MetalComputeAccelerator.platform_supported():
+            assert number_available_devices == 0
+        else:
+            assert number_available_devices > 0
+
+    @staticmethod
+    def test_select_device():
+        for compute_device in MetalComputeAccelerator.available_devices():
+            metal_compute_accelerator = MetalComputeAccelerator(
+                device_name=compute_device.name()
+            )
+            assert isinstance(
+                metal_compute_accelerator, MetalComputeAccelerator
+            )
+
+    @staticmethod
+    def test_number_threads_on_device():
+        if MetalComputeAccelerator.platform_supported():
+            assert MetalComputeAccelerator.max_number_threads_on_device() > 0
+        else:
+            try:
+                MetalComputeAccelerator.max_number_threads_on_device()
+            except ValueError:
+                message = (
+                    '[INFO] The current platform does not support Metal. '
+                    'The expected ValueError raised by '
+                    'MetalComputeAccelerator.max_number_threads_on_device() '
+                    'has been caught.'
+                )
+                _logger.info(message)
+
+    @staticmethod
+    def test_load_kernel(
+        default_metal_compute_accelerator: MetalComputeAccelerator,
+        scalar_multiply_kernel: (str | pathlib.Path),
+    ):
+        assert len(default_metal_compute_accelerator.available_functions) == 0
+        default_metal_compute_accelerator.load_kernel(scalar_multiply_kernel)
+        assert len(default_metal_compute_accelerator.available_functions) == 1
+
+    @staticmethod
+    def test_load_kernel_str(
+        default_metal_compute_accelerator: MetalComputeAccelerator,
+        scalar_multiply_kernel_str: str,
+    ):
+        assert len(default_metal_compute_accelerator.available_functions) == 0
+        default_metal_compute_accelerator.load_kernel_str(
+            scalar_multiply_kernel_str
+        )
+        assert len(default_metal_compute_accelerator.available_functions) == 1
+
+    @staticmethod
+    def test_release(
+        default_metal_compute_accelerator: MetalComputeAccelerator,
+        scalar_multiply_kernel: (str | pathlib.Path),
+    ):
+        default_metal_compute_accelerator.load_kernel(scalar_multiply_kernel)
+        assert len(default_metal_compute_accelerator.available_functions) == 1
+        default_metal_compute_accelerator.release()
+        assert len(default_metal_compute_accelerator.available_functions) == 0
