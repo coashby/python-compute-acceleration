@@ -1,6 +1,9 @@
 import logging
 import Metal
+import numpy as np
 import os
+
+from numpy.typing import ArrayLike
 
 from pyca.lib.compute_accelerator import ComputeAccelerator
 
@@ -15,6 +18,11 @@ class MetalComputeAccelerator(ComputeAccelerator):
         device_name: str = None,
         kernel_source_file_path: (str | os.PathLike) = None,
     ):
+        self._command_queue = None
+        self._command_buffer = None
+        self._current_pipeline_state = None
+        self._compute_command_encoder = None
+        self._kernel_arg_buffers = None
         super().__init__(
             device_name=device_name,
             kernel_source_file_path=kernel_source_file_path,
@@ -56,6 +64,14 @@ class MetalComputeAccelerator(ComputeAccelerator):
         else:
             self._compute_device = Metal.MTLCreateSystemDefaultDevice()
 
+        if self._compute_device is not None:
+            # Initialize kernel execution resources.
+            self._command_queue = self._compute_device.newCommandQueue()
+            self._command_buffer = self._command_queue.commandBuffer()
+            self._compute_command_encoder = (
+                self._command_buffer.computeCommandEncoder()
+            )
+
         if kernel_source_file_path is not None:
             self.load_kernel(kernel_source_file_path)
 
@@ -95,8 +111,110 @@ class MetalComputeAccelerator(ComputeAccelerator):
             compute_device
         )
 
-    def set_args(self, function_name: str, *args):
-        pass
+    def _configure_compute_resources(self, function_name: str):
+        kernel_function = self._kernel_function_map.get(function_name)
+        if kernel_function is None:
+            message = (
+                f'[ERROR] The requested function name: "{function_name}" is '
+                'not in any compiled shader libraries.'
+            )
+            _logger.error(message)
+            return ValueError(message)
+        # Create the device buffers for the selected kernel function.
+        # Create a new pipeline state object to run the requested kernel.
+        self._current_pipeline_state = (
+            self._compute_device.newComputePipelineStateWithFunction_error_(
+                kernel_function,
+                None,
+            )[0]
+        )
+        # Set the command encoder's pipeline state to run the requested kernel
+        # function.
+        self._compute_command_encoder.setComputePipelineState_(
+            self._current_pipeline_state
+        )
 
-    def execute(self, function_name: str):
-        pass
+    def set_args(self, function_name: str, *args):
+        # Configure the compute resources for the given kernel function
+        self._configure_compute_resources(function_name)
+
+        # Set all buffer args in order
+        buffer_offset = 0
+        self._kernel_arg_buffers: list[any] = []
+        for arg_index, arg in enumerate(args):
+            # Ensure the input arg is an np.ndarray.
+            arg = np.asarray(arg, dtype=np.float32)
+            buffer_arg = (
+                self._compute_device.newBufferWithBytes_length_options_(
+                    arg,
+                    arg.nbytes,
+                    Metal.MTLResourceStorageModeShared,
+                )
+            )
+            self._compute_command_encoder.setBuffer_offset_atIndex_(
+                buffer_arg,
+                buffer_offset,
+                arg_index,
+            )
+            self._kernel_arg_buffers.append(buffer_arg)
+
+    def execute(
+        self,
+        blocking: bool = True,
+        threads_per_group: tuple[int] = None,
+        number_of_groups: tuple[int] = None,
+        **kwargs,
+    ):
+        if threads_per_group is None:
+            threads_per_group = (
+                self._current_pipeline_state.maxTotalThreadsPerThreadgroup(),
+                1,
+                1,
+            )
+        if number_of_groups is None:
+            number_of_groups = (
+                self._current_pipeline_state.threadExecutionWidth(),
+                1,
+                1,
+            )
+        threads_per_group = Metal.MTLSizeMake(*threads_per_group)
+        number_of_groups = Metal.MTLSizeMake(*number_of_groups)
+
+        self._compute_command_encoder.dispatchThreads_threadsPerThreadgroup_(
+            threads_per_group,
+            number_of_groups,
+        )
+        self._compute_command_encoder.endEncoding()
+        self._command_buffer.commit()
+
+        if blocking:
+            self._command_buffer.waitUntilCompleted()
+
+    def get_buffer(
+        self,
+        buffer_index: int,
+        dtype=np.float32,
+        **kwargs,
+    ) -> ArrayLike:
+        """Returns an ArrayLike object copied or referenced from the current
+           compute device.
+
+        ---------
+        Arguments
+        ---------
+        buffer_index (int):
+            The buffer index specified in the device kernel.
+
+        dtype (type):
+            The output type of the returned ArrayLike object. If dtype differs
+            from the kernel's buffer type, conversion and truncation rules
+            based on the current platform apply.
+
+        """
+        output_contents = self._kernel_arg_buffers[buffer_index]
+        if isinstance(output_contents, Metal.AGXBuffer):
+            output_contents = output_contents.contents().as_buffer(
+                output_contents.length()
+            )
+            output_contents = np.frombuffer(output_contents, dtype=dtype)
+        return output_contents

@@ -2,6 +2,8 @@ import abc
 import logging
 import os
 
+from numpy.typing import ArrayLike
+
 _logger = logging.getLogger(__name__)
 
 
@@ -35,7 +37,6 @@ class ComputeAccelerator(abc.ABC):
         self._command_queue: any = None
         self._command_buffer: any = None
         self._number_available_threads: int = 0
-        self._blocking: bool = True
         self.init(
             device_name=device_name,
             kernel_source_file_path=kernel_source_file_path,
@@ -49,14 +50,6 @@ class ComputeAccelerator(abc.ABC):
     @property
     def available_functions(self) -> list[str]:
         return list(self._kernel_function_map.keys())
-
-    @property
-    def blocking(self) -> bool:
-        return self._blocking
-
-    @blocking.setter
-    def blocking(self, value: bool):
-        self._blocking = value
 
     @abc.abstractmethod
     def _load_kernel_str(self, kernel_source_str: str) -> any:
@@ -146,5 +139,9 @@ class ComputeAccelerator(abc.ABC):
         pass
 
     @abc.abstractmethod
-    def execute(self, function_name: str):
+    def execute(self, blocking: bool = True, **kwargs):
+        pass
+
+    @abc.abstractmethod
+    def get_buffer(self, **kwargs) -> ArrayLike:
         pass

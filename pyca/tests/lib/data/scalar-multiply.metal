@@ -17,5 +17,5 @@ kernel void scalar_multiply(
     device float* a [[buffer(1)]],
     device float* y_out [[buffer(2)]],
     uint g_id [[thread_position_in_grid]]) {
-    y_out[g_id] = x_in[g_id] * (*a);
+    y_out[g_id] = x_in[g_id] * a[0];
 }

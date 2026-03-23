@@ -1,4 +1,5 @@
 import logging
+import numpy as np
 import pathlib
 import pytest
 
@@ -10,6 +11,11 @@ _logger = logging.getLogger(__name__)
 @pytest.fixture
 def default_metal_compute_accelerator():
     return MetalComputeAccelerator()
+
+
+@pytest.fixture
+def log_kernel(shared_datadir):
+    return shared_datadir / 'log.metal'
 
 
 @pytest.fixture
@@ -94,3 +100,62 @@ class TestMetalComputeAccelerator:
         assert len(default_metal_compute_accelerator.available_functions) == 1
         default_metal_compute_accelerator.release()
         assert len(default_metal_compute_accelerator.available_functions) == 0
+
+    @staticmethod
+    def test_set_args(
+        default_metal_compute_accelerator: MetalComputeAccelerator,
+        scalar_multiply_kernel: (str | pathlib.Path),
+    ):
+        default_metal_compute_accelerator.load_kernel(scalar_multiply_kernel)
+        input_size = 1024
+        x_in = list(range(0, input_size))
+        a = 2
+        default_metal_compute_accelerator.set_args(
+            'scalar_multiply',
+            x_in,
+            a,
+        )
+
+    @staticmethod
+    def test_scalar_multiply_kernel(
+        default_metal_compute_accelerator: MetalComputeAccelerator,
+        scalar_multiply_kernel: (str | pathlib.Path),
+    ):
+        default_metal_compute_accelerator.load_kernel(scalar_multiply_kernel)
+        input_size = 1024
+        x_in = list(range(0, input_size))
+        a = 2
+        y_out = [0] * input_size
+        default_metal_compute_accelerator.set_args(
+            'scalar_multiply',
+            x_in,
+            a,
+            y_out,
+        )
+        default_metal_compute_accelerator.execute()
+        y_out = default_metal_compute_accelerator.get_buffer(buffer_index=2)
+
+        assert y_out.size == input_size
+        expected_output = a * np.asarray(x_in, dtype=y_out.dtype)
+        assert np.array_equal(y_out, expected_output)
+
+    @staticmethod
+    def test_log_kernel(
+        default_metal_compute_accelerator: MetalComputeAccelerator,
+        log_kernel: (str | pathlib.Path),
+    ):
+        default_metal_compute_accelerator.load_kernel(log_kernel)
+        input_size = 1000
+        x_in = np.asarray(list(range(0, input_size))) + 1
+        y_out = [0] * input_size
+        default_metal_compute_accelerator.set_args(
+            'log_kernel',
+            x_in,
+            y_out,
+        )
+        default_metal_compute_accelerator.execute()
+        y_out = default_metal_compute_accelerator.get_buffer(buffer_index=1)
+
+        assert y_out.size == input_size
+        expected_output = np.log(np.asarray(x_in, dtype=y_out.dtype))
+        assert np.allclose(y_out, expected_output, atol=1e-5)
